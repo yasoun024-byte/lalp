@@ -1,0 +1,6 @@
+{
+  "name": "Dzitton",
+  "description": "تطبيق رسمي لتصفح متجر Dzitton لزيت الزيتون الجزائري البكر الممتاز، النصائح الصحية، قصة العلامة، والطلب لجميع الولايات.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
