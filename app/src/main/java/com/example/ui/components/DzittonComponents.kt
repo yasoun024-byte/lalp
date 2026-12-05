@@ -1,14 +1,27 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,19 +39,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,10 +61,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -61,14 +87,59 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.DzArticle
 import com.example.data.DzProduct
+import com.example.ui.LocalDzStrings
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.OliveDeep
 import java.text.NumberFormat
 import java.util.Locale
 
-fun formatDzd(amount: Int): String {
+fun formatDzd(amount: Int, suffix: String = "د.ج"): String {
     val formatted = NumberFormat.getNumberInstance(Locale.US).format(amount)
-    return "$formatted د.ج"
+    return "$formatted $suffix"
+}
+
+@Composable
+fun formatPrice(amount: Int): String = formatDzd(amount, LocalDzStrings.current.currencySuffix)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DzittonPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val pullState = rememberPullToRefreshState()
+    var userPulledToRefresh by remember { mutableStateOf(false) }
+
+    LaunchedEffect(userPulledToRefresh, isRefreshing) {
+        if (userPulledToRefresh && !isRefreshing) {
+            delay(250)
+            userPulledToRefresh = false
+        }
+    }
+
+    val showIndicatorRefreshing = userPulledToRefresh && isRefreshing
+
+    PullToRefreshBox(
+        isRefreshing = showIndicatorRefreshing,
+        onRefresh = {
+            userPulledToRefresh = true
+            onRefresh()
+        },
+        state = pullState,
+        modifier = modifier,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = showIndicatorRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                color = GoldAccent,
+            )
+        },
+        content = content,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,115 +147,162 @@ fun formatDzd(amount: Int): String {
 fun DzittonTopBar(
     title: String,
     cartCount: Int,
-    isDark: Boolean,
-    isRefreshing: Boolean,
-    onRefreshClick: () -> Unit,
-    onToggleTheme: () -> Unit,
+    onSettingsClick: () -> Unit,
     onCartClick: () -> Unit,
     showBack: Boolean = false,
     onBackClick: () -> Unit = {},
+    showMenuButton: Boolean = false,
+    onMenuClick: () -> Unit = {},
 ) {
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background,
-            titleContentColor = MaterialTheme.colorScheme.onBackground,
-        ),
-        navigationIcon = {
-            if (showBack) {
-                IconButton(
-                    onClick = onBackClick,
-                    modifier = Modifier.testTag("top_back_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "رجوع",
-                    )
-                }
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 12.dp),
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_dzitton_logo_1796342474783),
-                        contentDescription = "شعار Dzitton",
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop,
-                    )
-                }
-            }
-        },
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        actions = {
-            if (!showBack) {
-                IconButton(
-                    onClick = onRefreshClick,
-                    enabled = !isRefreshing,
-                    modifier = Modifier.testTag("refresh_site_button"),
-                ) {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.secondary,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "تحديث محتوى الموقع",
+    val s = LocalDzStrings.current
+
+    Column {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+            ),
+            navigationIcon = {
+                when {
+                    showBack -> {
+                        LiquidGlassIconButton(
+                            onClick = onBackClick,
+                            icon = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = s.cdBack,
+                            testTagName = "top_back_button",
                         )
                     }
-                }
-            }
-
-            IconButton(
-                onClick = onToggleTheme,
-                modifier = Modifier.testTag("theme_toggle_button"),
-            ) {
-                Icon(
-                    imageVector = if (isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                    contentDescription = if (isDark) "الوضع النهاري" else "الوضع الليلي",
-                )
-            }
-
-            IconButton(
-                onClick = onCartClick,
-                modifier = Modifier.testTag("top_cart_button"),
-            ) {
-                BadgedBox(
-                    badge = {
-                        if (cartCount > 0) {
-                            Badge(
-                                containerColor = GoldAccent,
-                                contentColor = OliveDeep,
+                    showMenuButton -> {
+                        LiquidGlassIconButton(
+                            onClick = onMenuClick,
+                            icon = Icons.Filled.Menu,
+                            contentDescription = s.cdOpenMenu,
+                            testTagName = "menu_drawer_button",
+                        )
+                    }
+                    else -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 12.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.7f)),
+                                shadowElevation = 2.dp,
                             ) {
-                                Text(
-                                    text = cartCount.toString(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_dzitton_logo_1796342474783),
+                                    contentDescription = s.cdLogo,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape),
+                                    contentScale = ContentScale.Crop,
                                 )
                             }
                         }
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ShoppingBag,
-                        contentDescription = "سلة التسوق",
-                    )
+                    }
                 }
-            }
-        },
-    )
+            },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!showBack && showMenuButton) {
+                        Surface(
+                            shape = CircleShape,
+                            border = BorderStroke(1.25.dp, GoldAccent.copy(alpha = 0.7f)),
+                            shadowElevation = 1.dp,
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_dzitton_logo_1796342474783),
+                                contentDescription = s.cdLogo,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape),
+                                contentScale = ContentScale.Crop,
+                            )
+                        }
+                    }
+                    AnimatedContent(
+                        targetState = title,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically { it / 4 }) togetherWith
+                                (fadeOut(tween(150)) + slideOutVertically { -it / 4 })
+                        },
+                        label = "topbar_title",
+                    ) { animatedTitle ->
+                        Text(
+                            text = animatedTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            actions = {
+                LiquidGlassIconButton(
+                    onClick = onSettingsClick,
+                    icon = Icons.Filled.Settings,
+                    contentDescription = s.cdSettings,
+                    testTagName = "settings_button",
+                )
+
+                IconButton(
+                    onClick = onCartClick,
+                    modifier = Modifier.testTag("top_cart_button"),
+                ) {
+                    BadgedBox(
+                        badge = {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = cartCount > 0,
+                                enter = scaleIn(spring(dampingRatio = 0.5f)) + fadeIn(),
+                                exit = scaleOut() + fadeOut(),
+                            ) {
+                                Badge(
+                                    containerColor = GoldAccent,
+                                    contentColor = OliveDeep,
+                                ) {
+                                    AnimatedContent(
+                                        targetState = cartCount,
+                                        transitionSpec = {
+                                            (slideInVertically { it } + fadeIn()) togetherWith
+                                                (slideOutVertically { -it } + fadeOut())
+                                        },
+                                        label = "cart_badge_count",
+                                    ) { count ->
+                                        Text(
+                                            text = count.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        LiquidGlassIconSurface(
+                            size = 38.dp,
+                            selected = cartCount > 0,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ShoppingBag,
+                                contentDescription = s.cdCart,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+            },
+        )
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+        )
+    }
 }
 
 @Composable
@@ -202,13 +320,24 @@ fun SectionHeader(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             if (!eyebrow.isNullOrBlank()) {
-                Text(
-                    text = eyebrow,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(GoldAccent),
+                    )
+                    Text(
+                        text = eyebrow,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
             }
             Text(
                 text = title,
@@ -239,18 +368,46 @@ fun DzProductCard(
     onProductClick: () -> Unit,
     onAddToCart: () -> Unit,
     modifier: Modifier = Modifier,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
 ) {
+    val s = LocalDzStrings.current
+    val cardInteraction = remember { MutableInteractionSource() }
+    val btnInteraction = remember { MutableInteractionSource() }
+    val inCart = quantityInCart > 0
+    val favScale by animateFloatAsState(
+        targetValue = if (isFavorite) 1.15f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "product_fav_bounce",
+    )
+
+    val borderColor by animateColorAsState(
+        targetValue = if (inCart) GoldAccent.copy(alpha = 0.85f) else MaterialTheme.colorScheme.outline,
+        animationSpec = tween(250),
+        label = "card_border",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (inCart) 4.dp else 1.5.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "card_elevation",
+    )
+
     Card(
         modifier = modifier
+            .pressScale(cardInteraction)
             .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onProductClick)
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onProductClick,
+            )
             .testTag("product_card_${product.id}"),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface,
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(if (inCart) 1.5.dp else 1.dp, borderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = elevation),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -269,6 +426,18 @@ fun DzProductCard(
                     contentScale = ContentScale.Crop,
                 )
 
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.25f)),
+                            ),
+                        ),
+                )
+
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
@@ -277,32 +446,63 @@ fun DzProductCard(
                         .padding(8.dp),
                 ) {
                     Text(
-                        text = product.category.label,
+                        text = s.categoryLabel(product.category),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
 
+                if (onToggleFavorite != null) {
+                    LiquidGlassIconButton(
+                        onClick = onToggleFavorite,
+                        icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (isFavorite) s.favRemove else s.favAdd,
+                        orbSize = 36.dp,
+                        iconSize = 18.dp,
+                        accentColor = if (isFavorite) Color(0xFFD84339) else GoldAccent,
+                        iconTint = if (isFavorite) Color(0xFFFF5A4E) else Color.White,
+                        overPhoto = true,
+                        selected = isFavorite,
+                        testTagName = "favorite_product_${product.id}",
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(2.dp)
+                            .graphicsLayer {
+                                scaleX = favScale
+                                scaleY = favScale
+                            },
+                    )
+                }
+
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = quantityInCart > 0,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                    visible = inCart,
+                    enter = scaleIn(spring(dampingRatio = 0.48f)) + fadeIn(),
+                    exit = scaleOut() + fadeOut(),
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
+                        .align(Alignment.BottomEnd)
                         .padding(8.dp),
                 ) {
                     Surface(
                         shape = CircleShape,
                         color = OliveDeep,
+                        shadowElevation = 2.dp,
                     ) {
-                        Text(
-                            text = "×$quantityInCart",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GoldAccent,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
+                        AnimatedContent(
+                            targetState = quantityInCart,
+                            transitionSpec = {
+                                (scaleIn(spring(dampingRatio = 0.55f)) + fadeIn()) togetherWith fadeOut()
+                            },
+                            label = "qty_badge",
+                        ) { qty ->
+                            Text(
+                                text = "×$qty",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = GoldAccent,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -321,7 +521,7 @@ fun DzProductCard(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = formatDzd(product.priceDzd),
+                text = formatPrice(product.priceDzd),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.secondary,
                 fontWeight = FontWeight.Bold,
@@ -331,8 +531,10 @@ fun DzProductCard(
 
             Button(
                 onClick = onAddToCart,
+                interactionSource = btnInteraction,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressScale(btnInteraction, pressedScale = 0.94f)
                     .testTag("add_to_cart_${product.id}"),
                 shape = RoundedCornerShape(999.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -347,11 +549,17 @@ fun DzProductCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (quantityInCart > 0) "أضف المزيد" else "أضف إلى السلة",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                )
+                AnimatedContent(
+                    targetState = inCart,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                    label = "add_btn_label",
+                ) { alreadyInCart ->
+                    Text(
+                        text = if (alreadyInCart) s.addMore else s.addToCart,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -365,24 +573,38 @@ fun DzArticleCard(
     onBookmarkClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val s = LocalDzStrings.current
+    val cardInteraction = remember { MutableInteractionSource() }
+    val bookmarkScale by animateFloatAsState(
+        targetValue = if (isBookmarked) 1.15f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "bookmark_bounce",
+    )
+
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .pressScale(cardInteraction)
             .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onArticleClick)
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onArticleClick,
+            )
             .testTag("article_card_${article.id}"),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface,
         ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp),
     ) {
         Column {
             if (!article.imageUrl.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(168.dp)
+                        .height(172.dp)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {
                     AsyncImage(
@@ -391,17 +613,26 @@ fun DzArticleCard(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)),
+                                ),
+                            ),
+                    )
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = OliveDeep.copy(alpha = 0.84f),
+                        color = OliveDeep.copy(alpha = 0.88f),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(10.dp),
                     ) {
                         Text(
-                            text = "${article.readMinutes} دقائق للقراءة",
+                            text = "${article.readMinutes} ${s.readMinutesSuffix}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                            color = Color.White,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
@@ -420,16 +651,20 @@ fun DzArticleCard(
                         color = MaterialTheme.colorScheme.secondary,
                         fontWeight = FontWeight.Bold,
                     )
-                    IconButton(
+                    LiquidGlassIconButton(
                         onClick = onBookmarkClick,
-                        modifier = Modifier.testTag("bookmark_article_${article.id}"),
-                    ) {
-                        Icon(
-                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = if (isBookmarked) "إزالة من المحفوظات" else "حفظ المقال",
-                            tint = if (isBookmarked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                        icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        contentDescription = if (isBookmarked) s.bookmarkRemove else s.bookmarkAdd,
+                        orbSize = 36.dp,
+                        iconSize = 18.dp,
+                        selected = isBookmarked,
+                        iconTint = if (isBookmarked) GoldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        testTagName = "bookmark_article_${article.id}",
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = bookmarkScale
+                            scaleY = bookmarkScale
+                        },
+                    )
                 }
 
                 Text(
@@ -453,3 +688,4 @@ fun DzArticleCard(
         }
     }
 }
+

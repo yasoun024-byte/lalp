@@ -14,14 +14,9 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
-class DzittonRepository {
-
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+class DzittonRepository(
+    private val client: OkHttpClient = sharedHttpClient,
+) {
 
     suspend fun fetchSiteContent(): SiteContent = withContext(Dispatchers.IO) {
         val fallback = FallbackCatalog.defaultSiteContent()
@@ -375,12 +370,12 @@ class DzittonRepository {
 
     private fun fetchAboutParagraphs(): List<String> {
         val html = getString("$BASE_URL/about/")
-        val storyRegex = Regex("""<div class="story">(.*?)</div>\s*</div>""", setOf(RegexOption.DOT_MATCHES_ALL))
-        val chunk = storyRegex.find(html)?.groupValues?.get(1) ?: html
+        val mainRegex = Regex("""<main[^>]*>(.*?)</main>""", setOf(RegexOption.DOT_MATCHES_ALL))
+        val chunk = mainRegex.find(html)?.groupValues?.get(1) ?: html
         val pRegex = Regex("""<p>(.*?)</p>""", setOf(RegexOption.DOT_MATCHES_ALL))
         return pRegex.findAll(chunk)
             .map { decodeHtml(it.groupValues[1]) }
-            .filter { it.length > 25 && !it.contains("جافاسكربت") }
+            .filter { it.length > 35 && !it.contains("جافاسكربت") && !it.contains("جميع الحقوق") }
             .distinct()
             .toList()
     }
@@ -453,7 +448,6 @@ class DzittonRepository {
     private fun getString(url: String): String {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", USER_AGENT)
             .build()
         return client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
@@ -463,6 +457,23 @@ class DzittonRepository {
 
     companion object {
         const val BASE_URL = "https://dzitton.xo.je"
-        private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) DzittonApp/1.0"
+        private const val USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+
+        val sharedHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .addInterceptor { chain ->
+                    val req = chain.request().newBuilder()
+                        .header("User-Agent", USER_AGENT)
+                        .header("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
+                        .build()
+                    chain.proceed(req)
+                }
+                .build()
+        }
     }
 }

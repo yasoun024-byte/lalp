@@ -1,8 +1,21 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,14 +32,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Remove
@@ -69,11 +85,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.CartItem
-import com.example.data.DzWilaya
+import com.example.data.OrderRecord
 import com.example.data.OrderSubmissionState
 import com.example.data.PaymentMethod
 import com.example.ui.DzittonUiState
-import com.example.ui.components.formatDzd
+import com.example.ui.LocalDzStrings
+import com.example.ui.components.ClearCartConfirmDialog
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassIconSurface
+import com.example.ui.components.OrderHistorySection
+import com.example.ui.components.StaggeredReveal
+import com.example.ui.components.formatPrice
+import com.example.ui.components.pressScale
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.OliveDeep
 import com.example.ui.theme.SuccessGreen
@@ -84,6 +107,9 @@ fun CartScreen(
     onLoadCommunes: () -> Unit,
     onUpdateQuantity: (String, Int) -> Unit,
     onRemoveItem: (String) -> Unit,
+    onClearCart: () -> Unit,
+    onReorder: (OrderRecord) -> Unit,
+    onClearOrderHistory: () -> Unit,
     onSubmitOrder: (
         fullName: String,
         phone: String,
@@ -98,6 +124,8 @@ fun CartScreen(
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val s = LocalDzStrings.current
+
     LaunchedEffect(Unit) {
         onLoadCommunes()
     }
@@ -106,7 +134,7 @@ fun CartScreen(
     if (orderState is OrderSubmissionState.Success) {
         OrderSuccessView(
             state = orderState,
-            onCopyOrder = { num -> onNotify("تم نسخ رقم الطلب: $num") },
+            onCopyOrder = { num -> onNotify(s.copiedOrderNumberToast(num)) },
             onContinueShopping = {
                 onResetOrderState()
                 onGoToShop()
@@ -117,54 +145,79 @@ fun CartScreen(
     }
 
     if (uiState.cartItems.isEmpty()) {
+        val emptyBtnInteraction = remember { MutableInteractionSource() }
+        val hasHistory = uiState.orderHistory.isNotEmpty()
         Box(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            contentAlignment = Alignment.Center,
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = if (hasHistory) Alignment.TopCenter else Alignment.Center,
         ) {
             Column(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.widthIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.size(84.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.ShoppingBag,
-                            contentDescription = null,
-                            tint = GoldAccent,
-                            modifier = Modifier.size(40.dp),
+                StaggeredReveal(index = 0) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.widthIn(max = 420.dp),
+                    ) {
+                        LiquidGlassIconSurface(
+                            size = 86.dp,
+                            selected = true,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ShoppingBag,
+                                contentDescription = null,
+                                tint = GoldAccent,
+                                modifier = Modifier.size(40.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = s.emptyCartTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            textAlign = TextAlign.Center,
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = s.emptyCartSubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Button(
+                            onClick = onGoToShop,
+                            interactionSource = emptyBtnInteraction,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GoldAccent,
+                                contentColor = OliveDeep,
+                            ),
+                            modifier = Modifier
+                                .pressScale(emptyBtnInteraction, pressedScale = 0.95f)
+                                .testTag("empty_cart_shop_button"),
+                        ) {
+                            Text(s.browseShop, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "سلتك فارغة حالياً",
-                    style = MaterialTheme.typography.headlineSmall,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "أضف زيت الزيتون البكر الممتاز أو منتجات العناية الطبيعية لإتمام طلبك.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(modifier = Modifier.height(18.dp))
-                Button(
-                    onClick = onGoToShop,
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = GoldAccent,
-                        contentColor = OliveDeep,
-                    ),
-                    modifier = Modifier.testTag("empty_cart_shop_button"),
-                ) {
-                    Text("تصفح المتجر", fontWeight = FontWeight.Bold)
+
+                if (hasHistory) {
+                    StaggeredReveal(index = 1) {
+                        OrderHistorySection(
+                            orders = uiState.orderHistory,
+                            onReorder = { record ->
+                                onReorder(record)
+                                onNotify(s.reorderedToast)
+                            },
+                            onCopyOrderNumber = { num -> onNotify(s.copiedOrderNumberToast(num)) },
+                            onClearHistory = onClearOrderHistory,
+                        )
+                    }
                 }
             }
         }
@@ -193,6 +246,7 @@ fun CartScreen(
 
     var showWilayaPicker by remember { mutableStateOf(false) }
     var showCommunePicker by remember { mutableStateOf(false) }
+    var showClearCartDialog by remember { mutableStateOf(false) }
 
     val selectedWilaya = uiState.siteContent.wilayas.find { it.code == selectedWilayaCode }
     val availableCommunes = uiState.communesByWilaya[selectedWilayaCode].orEmpty()
@@ -206,6 +260,7 @@ fun CartScreen(
     val freeThreshold = uiState.siteContent.shipping.freeThresholdDzd
     val shippingCost = uiState.shippingCostFor(selectedWilayaCode)
     val total = subtotal + (shippingCost ?: 0)
+    val submitInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -222,7 +277,21 @@ fun CartScreen(
             if (freeThreshold > 0) {
                 item {
                     val remaining = (freeThreshold - subtotal).coerceAtLeast(0)
-                    val progress = (subtotal.toFloat() / freeThreshold.toFloat()).coerceIn(0f, 1f)
+                    val targetProgress = (subtotal.toFloat() / freeThreshold.toFloat()).coerceIn(0f, 1f)
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = targetProgress,
+                        animationSpec = spring(
+                            dampingRatio = 0.8f,
+                            stiffness = Spring.StiffnessLow,
+                        ),
+                        label = "shipping_progress",
+                    )
+                    val barColor by animateColorAsState(
+                        targetValue = if (remaining == 0) SuccessGreen else GoldAccent,
+                        animationSpec = tween(300),
+                        label = "shipping_bar_color",
+                    )
+
                     Card(
                         shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -233,31 +302,70 @@ fun CartScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Filled.LocalShipping,
+                                    imageVector = if (remaining == 0) Icons.Filled.CheckCircle else Icons.Filled.LocalShipping,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    tint = if (remaining == 0) SuccessGreen else MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (remaining == 0) {
-                                        "مبروك! طلبك مؤهل للتوصيل المجاني"
-                                    } else {
-                                        "أضف ${formatDzd(remaining)} للحصول على توصيل مجاني"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
+                                AnimatedContent(
+                                    targetState = remaining == 0,
+                                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                                    label = "shipping_message",
+                                ) { unlocked ->
+                                    Text(
+                                        text = if (unlocked) {
+                                            s.freeShippingUnlocked
+                                        } else {
+                                            s.freeShippingRemainingFormat(formatPrice(remaining))
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
                             }
                             LinearProgressIndicator(
-                                progress = { progress },
+                                progress = { animatedProgress },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(7.dp)
                                     .clip(RoundedCornerShape(999.dp)),
-                                color = GoldAccent,
+                                color = barColor,
                             )
                         }
+                    }
+                }
+            }
+
+            // Cart items section header + clear cart button
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = s.cartItemsSectionFormat(uiState.cartTotalCount),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    TextButton(
+                        onClick = { showClearCartDialog = true },
+                        modifier = Modifier.testTag("clear_cart_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = s.clearCartButton,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                 }
             }
@@ -269,6 +377,14 @@ fun CartScreen(
                     onDecrease = { onUpdateQuantity(item.product.id, -1) },
                     onIncrease = { onUpdateQuantity(item.product.id, 1) },
                     onRemove = { onRemoveItem(item.product.id) },
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(220),
+                        fadeOutSpec = tween(160),
+                        placementSpec = spring(
+                            dampingRatio = 0.8f,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ),
                 )
             }
 
@@ -284,7 +400,7 @@ fun CartScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "معلومات التوصيل",
+                            text = s.deliveryInfoTitle,
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -292,7 +408,7 @@ fun CartScreen(
                         OutlinedTextField(
                             value = fullName,
                             onValueChange = { fullName = it },
-                            label = { Text("الاسم الكامل *") },
+                            label = { Text(s.fullNameLabel) },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -302,7 +418,7 @@ fun CartScreen(
                         OutlinedTextField(
                             value = phone,
                             onValueChange = { phone = it },
-                            label = { Text("رقم الهاتف *") },
+                            label = { Text(s.phoneLabel) },
                             placeholder = { Text("0555 00 00 00") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -331,7 +447,7 @@ fun CartScreen(
                             ) {
                                 Column {
                                     Text(
-                                        text = "الولاية *",
+                                        text = s.wilayaLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -339,12 +455,12 @@ fun CartScreen(
                                         text = if (selectedWilaya != null) {
                                             "${selectedWilaya.code} - ${selectedWilaya.name}"
                                         } else {
-                                            "اختر الولاية (69 ولاية)"
+                                            s.chooseWilayaPlaceholder
                                         },
                                         style = MaterialTheme.typography.bodyLarge,
                                     )
                                 }
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "اختر الولاية")
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = s.cdChooseWilaya)
                             }
                         }
 
@@ -369,16 +485,16 @@ fun CartScreen(
                                 ) {
                                     Column {
                                         Text(
-                                            text = "البلدية *",
+                                            text = s.communeLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         Text(
-                                            text = selectedCity.ifBlank { "اختر البلدية" },
+                                            text = selectedCity.ifBlank { s.chooseCommunePlaceholder },
                                             style = MaterialTheme.typography.bodyLarge,
                                         )
                                     }
-                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "اختر البلدية")
+                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = s.cdChooseCommune)
                                 }
                             }
                         } else {
@@ -387,12 +503,12 @@ fun CartScreen(
                                 onValueChange = {
                                     if (useCustomCity) customCity = it else selectedCity = it
                                 },
-                                label = { Text("البلدية *") },
+                                label = { Text(s.communeLabel) },
                                 singleLine = true,
                                 trailingIcon = if (useCustomCity && availableCommunes.isNotEmpty()) {
                                     {
                                         TextButton(onClick = { useCustomCity = false }) {
-                                            Text("من القائمة")
+                                            Text(s.fromList)
                                         }
                                     }
                                 } else null,
@@ -405,7 +521,7 @@ fun CartScreen(
                         OutlinedTextField(
                             value = address,
                             onValueChange = { address = it },
-                            label = { Text("العنوان التفصيلي (اختياري)") },
+                            label = { Text(s.addressLabel) },
                             maxLines = 2,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -415,7 +531,7 @@ fun CartScreen(
                         OutlinedTextField(
                             value = note,
                             onValueChange = { note = it },
-                            label = { Text("ملاحظات التوصيل (اختياري)") },
+                            label = { Text(s.noteLabel) },
                             maxLines = 2,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -425,7 +541,7 @@ fun CartScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
                         Text(
-                            text = "طريقة الدفع",
+                            text = s.paymentMethodTitle,
                             style = MaterialTheme.typography.titleMedium,
                         )
 
@@ -444,20 +560,24 @@ fun CartScreen(
                                     onClick = { paymentMethod = method },
                                 )
                                 Text(
-                                    text = method.label,
+                                    text = s.paymentMethodLabel(method),
                                     style = MaterialTheme.typography.bodyLarge,
                                 )
                             }
                         }
 
-                        if (paymentMethod == PaymentMethod.CCP) {
+                        AnimatedVisibility(
+                            visible = paymentMethod == PaymentMethod.CCP,
+                            enter = expandVertically(spring(dampingRatio = 0.8f)) + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
                             Surface(
                                 shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = "${uiState.siteContent.shipping.ccpDetails}\nأرسل لنا وصل التحويل بعد إتمام الطلب.",
+                                    text = "${uiState.siteContent.shipping.ccpDetails}\n${s.ccpSendReceiptNote}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.padding(12.dp),
@@ -483,19 +603,25 @@ fun CartScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("المجموع الفرعي", style = MaterialTheme.typography.bodyLarge)
-                            Text(formatDzd(subtotal), style = MaterialTheme.typography.titleSmall)
+                            Text(s.subtotalLabel, style = MaterialTheme.typography.bodyLarge)
+                            AnimatedContent(
+                                targetState = subtotal,
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                                label = "cart_subtotal",
+                            ) { sub ->
+                                Text(formatPrice(sub), style = MaterialTheme.typography.titleSmall)
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("التوصيل", style = MaterialTheme.typography.bodyLarge)
+                            Text(s.shippingLabel, style = MaterialTheme.typography.bodyLarge)
                             Text(
                                 text = when (shippingCost) {
-                                    null -> "يُحسب بعد اختيار الولاية"
-                                    0 -> "مجاني"
-                                    else -> formatDzd(shippingCost)
+                                    null -> s.shippingCalculatedAfterWilaya
+                                    0 -> s.freeLabel
+                                    else -> formatPrice(shippingCost)
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = if (shippingCost == 0) SuccessGreen else MaterialTheme.colorScheme.onSurface,
@@ -507,29 +633,41 @@ fun CartScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "الإجمالي",
+                                text = s.totalLabel,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                             )
-                            Text(
-                                text = formatDzd(total),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.secondary,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            AnimatedContent(
+                                targetState = total,
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                                label = "cart_total",
+                            ) { tot ->
+                                Text(
+                                    text = formatPrice(tot),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
 
-                        if (orderState is OrderSubmissionState.Error) {
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.errorContainer,
-                            ) {
-                                Text(
-                                    text = orderState.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(10.dp),
-                                )
+                        AnimatedVisibility(
+                            visible = orderState is OrderSubmissionState.Error,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
+                            if (orderState is OrderSubmissionState.Error) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                ) {
+                                    Text(
+                                        text = orderState.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
                             }
                         }
 
@@ -547,9 +685,11 @@ fun CartScreen(
                                     paymentMethod,
                                 )
                             },
+                            interactionSource = submitInteraction,
                             enabled = orderState !is OrderSubmissionState.Submitting,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .pressScale(submitInteraction, pressedScale = 0.96f)
                                 .testTag("checkout_submit_button"),
                             shape = RoundedCornerShape(999.dp),
                             contentPadding = PaddingValues(vertical = 14.dp),
@@ -565,20 +705,46 @@ fun CartScreen(
                                     color = OliveDeep,
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("جاري تأكيد الطلب...")
+                                Text(s.submittingOrder)
                             } else {
-                                Text("تأكيد الطلب الآن", fontWeight = FontWeight.Bold)
+                                Text(s.confirmOrderNow, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
             }
+
+            if (uiState.orderHistory.isNotEmpty()) {
+                item {
+                    OrderHistorySection(
+                        orders = uiState.orderHistory,
+                        onReorder = { record ->
+                            onReorder(record)
+                            onNotify(s.reorderedToast)
+                        },
+                        onCopyOrderNumber = { num -> onNotify(s.copiedOrderNumberToast(num)) },
+                        onClearHistory = onClearOrderHistory,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
         }
+    }
+
+    if (showClearCartDialog) {
+        ClearCartConfirmDialog(
+            onConfirm = {
+                showClearCartDialog = false
+                onClearCart()
+                onNotify(s.cartClearedToast)
+            },
+            onDismiss = { showClearCartDialog = false },
+        )
     }
 
     if (showWilayaPicker) {
         SearchablePickerDialog(
-            title = "اختر الولاية",
+            title = s.pickWilayaTitle,
             items = uiState.siteContent.wilayas.map { "${it.code} - ${it.name}" to it },
             onSelect = { (_, wilaya) ->
                 selectedWilayaCode = wilaya.code
@@ -591,9 +757,9 @@ fun CartScreen(
     }
 
     if (showCommunePicker) {
-        val communeItems = availableCommunes.map { it to it } + ("بلدية أخرى..." to "__OTHER__")
+        val communeItems = availableCommunes.map { it to it } + (s.otherCommune to "__OTHER__")
         SearchablePickerDialog(
-            title = "اختر البلدية",
+            title = s.pickCommuneTitle,
             items = communeItems,
             onSelect = { (_, value) ->
                 if (value == "__OTHER__") {
@@ -616,8 +782,12 @@ private fun CartItemRow(
     onDecrease: () -> Unit,
     onIncrease: () -> Unit,
     onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val s = LocalDzStrings.current
+
     Card(
+        modifier = modifier,
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -650,7 +820,7 @@ private fun CartItemRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "سعر القطعة: ${formatDzd(item.product.priceDzd)}",
+                    text = s.unitPriceFormat(formatPrice(item.product.priceDzd)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -660,44 +830,61 @@ private fun CartItemRow(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
+                        LiquidGlassIconButton(
                             onClick = onDecrease,
-                            modifier = Modifier.testTag("cart_dec_${item.product.id}"),
-                        ) {
-                            Icon(Icons.Filled.Remove, contentDescription = "إنقاص")
-                        }
-                        Text(
-                            text = item.quantity.toString(),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            icon = Icons.Filled.Remove,
+                            contentDescription = s.cdDecrease,
+                            orbSize = 34.dp,
+                            iconSize = 18.dp,
+                            testTagName = "cart_dec_${item.product.id}",
                         )
-                        IconButton(
-                            onClick = onIncrease,
-                            modifier = Modifier.testTag("cart_inc_${item.product.id}"),
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = "زيادة")
+                        AnimatedContent(
+                            targetState = item.quantity,
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                            label = "cart_row_qty",
+                        ) { qty ->
+                            Text(
+                                text = qty.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
                         }
+                        LiquidGlassIconButton(
+                            onClick = onIncrease,
+                            icon = Icons.Filled.Add,
+                            contentDescription = s.cdIncrease,
+                            orbSize = 34.dp,
+                            iconSize = 18.dp,
+                            testTagName = "cart_inc_${item.product.id}",
+                        )
                     }
 
-                    Text(
-                        text = formatDzd(item.product.priceDzd * item.quantity),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    AnimatedContent(
+                        targetState = item.product.priceDzd * item.quantity,
+                        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
+                        label = "cart_row_price",
+                    ) { linePrice ->
+                        Text(
+                            text = formatPrice(linePrice),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
 
-            IconButton(
+            LiquidGlassIconButton(
                 onClick = onRemove,
-                modifier = Modifier.testTag("cart_remove_${item.product.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.DeleteOutline,
-                    contentDescription = "إزالة من السلة",
-                    tint = MaterialTheme.colorScheme.error,
-                )
-            }
+                icon = Icons.Filled.DeleteOutline,
+                contentDescription = s.cdRemoveFromCart,
+                orbSize = 36.dp,
+                iconSize = 18.dp,
+                accentColor = MaterialTheme.colorScheme.error,
+                iconTint = MaterialTheme.colorScheme.error,
+                testTagName = "cart_remove_${item.product.id}",
+            )
         }
     }
 }
@@ -709,7 +896,9 @@ private fun OrderSuccessView(
     onContinueShopping: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val s = LocalDzStrings.current
     val clipboard = LocalClipboardManager.current
+    val continueInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
@@ -717,81 +906,92 @@ private fun OrderSuccessView(
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Card(
-            modifier = Modifier.widthIn(max = 460.dp),
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, GoldAccent),
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        StaggeredReveal(index = 0) {
+            Card(
+                modifier = Modifier.widthIn(max = 460.dp),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, GoldAccent),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    tint = SuccessGreen,
-                    modifier = Modifier.size(64.dp),
-                )
-                Text(
-                    text = "تم تأكيد طلبك بنجاح",
-                    style = MaterialTheme.typography.headlineSmall,
-                    textAlign = TextAlign.Center,
-                )
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    LiquidGlassIconSurface(
+                        size = 76.dp,
+                        accentColor = SuccessGreen,
+                        selected = true,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = SuccessGreen,
+                            modifier = Modifier.size(44.dp),
+                        )
+                    }
                     Text(
-                        text = "رقم الطلب: ${state.orderNumber}",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        text = s.orderSuccessTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        textAlign = TextAlign.Center,
                     )
-                }
-                OutlinedButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(state.orderNumber))
-                        onCopyOrder(state.orderNumber)
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.testTag("copy_order_number_button"),
-                ) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("نسخ رقم الطلب")
-                }
-                Text(
-                    text = "الإجمالي: ${formatDzd(state.totalDzd)}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = if (state.paymentMethod == "ccp") {
-                        "${state.ccpInfo}\nاحتفظ برقم الطلب وأرسل لنا وصل التحويل لتأكيد الشحن."
-                    } else {
-                        "استلمنا طلبك وسنتصل بك قريباً على رقم هاتفك لتأكيد التوصيل. الدفع عند الاستلام."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Button(
-                    onClick = onContinueShopping,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("order_success_continue_button"),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = GoldAccent,
-                        contentColor = OliveDeep,
-                    ),
-                ) {
-                    Text("متابعة التسوق", fontWeight = FontWeight.Bold)
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            text = s.orderNumberFormat(state.orderNumber),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(state.orderNumber))
+                            onCopyOrder(state.orderNumber)
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.testTag("copy_order_number_button"),
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(s.copyOrderNumber)
+                    }
+                    Text(
+                        text = s.orderTotalFormat(formatPrice(state.totalDzd)),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (state.paymentMethod == "ccp") {
+                            s.orderSuccessCcpDesc(state.ccpInfo)
+                        } else {
+                            s.orderSuccessCodDesc
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = onContinueShopping,
+                        interactionSource = continueInteraction,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pressScale(continueInteraction, pressedScale = 0.96f)
+                            .testTag("order_success_continue_button"),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GoldAccent,
+                            contentColor = OliveDeep,
+                        ),
+                    ) {
+                        Text(s.continueShopping, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -805,6 +1005,7 @@ private fun <T> SearchablePickerDialog(
     onSelect: (Pair<String, T>) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalDzStrings.current
     var query by remember { mutableStateOf("") }
     val filtered = remember(query, items) {
         if (query.isBlank()) items else items.filter { it.first.contains(query, ignoreCase = true) }
@@ -818,7 +1019,7 @@ private fun <T> SearchablePickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("ابحث...") },
+                    placeholder = { Text(s.searchDialogPlaceholder) },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -847,8 +1048,9 @@ private fun <T> SearchablePickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("إغلاق")
+                Text(s.closeDialog)
             }
         },
     )
 }
+

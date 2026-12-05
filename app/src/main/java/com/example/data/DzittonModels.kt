@@ -1,5 +1,21 @@
 package com.example.data
 
+enum class AppLanguage(val code: String, val nativeLabel: String) {
+    AR("ar", "العربية"),
+    EN("en", "English"),
+}
+
+enum class ThemeMode {
+    AUTO,
+    LIGHT,
+    DARK,
+}
+
+enum class ReadingTextSize(val scale: Float) {
+    NORMAL(1.0f),
+    LARGE(1.16f),
+}
+
 enum class ProductCategory(val label: String) {
     ALL("الكل"),
     OLIVE_OIL("زيت الزيتون البكر"),
@@ -73,6 +89,23 @@ data class SavedCustomerInfo(
     val wilayaCode: String = "",
     val city: String = "",
     val address: String = "",
+)
+
+data class OrderItemSnapshot(
+    val productId: String,
+    val title: String,
+    val unitPriceDzd: Int,
+    val quantity: Int,
+)
+
+data class OrderRecord(
+    val orderNumber: String,
+    val createdAtMillis: Long,
+    val totalDzd: Int,
+    val paymentMethod: String,
+    val wilayaName: String,
+    val city: String,
+    val items: List<OrderItemSnapshot>,
 )
 
 data class SiteContent(
