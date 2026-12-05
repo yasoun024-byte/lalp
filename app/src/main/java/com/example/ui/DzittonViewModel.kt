@@ -250,27 +250,24 @@ class DzittonViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshSiteContent() {
         viewModelScope.launch {
-            val s = stringsFor(uiState.value.language)
             isRefreshingFlow.value = true
             syncErrorFlow.value = null
-            if (!networkMonitor.isOnline()) {
-                isOnlineFlow.value = false
-                isRefreshingFlow.value = false
-                syncErrorFlow.value = s.offlineSavedContentMsg
-                return@launch
-            }
-            isOnlineFlow.value = true
+            val reportedOnline = networkMonitor.isOnline()
+            isOnlineFlow.value = reportedOnline
             runCatching { repository.fetchSiteContent() }
                 .onSuccess { content ->
                     siteContentFlow.value = content
                     if (content.isLiveSynced) {
+                        isOnlineFlow.value = true
                         lastSyncedAtMillisFlow.value = System.currentTimeMillis()
                     } else {
-                        syncErrorFlow.value = stringsFor(uiState.value.language).syncFallbackMsg
+                        val s = stringsFor(uiState.value.language)
+                        syncErrorFlow.value = if (!reportedOnline) s.offlineSavedContentMsg else s.syncFallbackMsg
                     }
                 }
                 .onFailure {
-                    syncErrorFlow.value = stringsFor(uiState.value.language).syncFallbackMsg
+                    val s = stringsFor(uiState.value.language)
+                    syncErrorFlow.value = if (!reportedOnline) s.offlineSavedContentMsg else s.syncFallbackMsg
                 }
             isRefreshingFlow.value = false
         }

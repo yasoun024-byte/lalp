@@ -1,16 +1,25 @@
 package com.example.data
 
 import android.text.Html
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import okhttp3.MultipartBody
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -84,8 +93,9 @@ class DzittonRepository(
         paymentMethod: PaymentMethod,
     ): OrderSubmissionState = withContext(Dispatchers.IO) {
         try {
-            val activeShipping = if (shipping.nonce.isBlank()) {
-                runCatching { fetchCartDzConfig()?.shipping }.getOrNull() ?: shipping
+            val freshShipping = runCatching { fetchCartDzConfig()?.shipping }.getOrNull()
+            var activeShipping = if (freshShipping != null && freshShipping.nonce.isNotBlank()) {
+                freshShipping
             } else {
                 shipping
             }
@@ -98,35 +108,74 @@ class DzittonRepository(
                 items.forEach { put(it.product.id, it.quantity) }
             }.toString()
 
-            val body = MultipartBody.Builder()
-                .setType(MultipartBody.FORM)
-                .addFormDataPart("action", "dz_order")
-                .addFormDataPart("nonce", activeShipping.nonce)
-                .addFormDataPart("items", itemsJson)
-                .addFormDataPart("name", fullName.trim())
-                .addFormDataPart("phone", phone.trim())
-                .addFormDataPart("wilaya", wilayaCode)
-                .addFormDataPart("city", city.trim())
-                .addFormDataPart("addr", address.trim())
-                .addFormDataPart("note", note.trim())
-                .addFormDataPart("pay", paymentMethod.apiValue)
-                .addFormDataPart("website", "")
-                .build()
+            fun executeOrderCall(targetShipping: DzShippingConfig): Pair<Int, String> {
+                val body = FormBody.Builder()
+                    .add("action", "dz_order")
+                    .add("nonce", targetShipping.nonce)
+                    .add("items", itemsJson)
+                    .add("name", fullName.trim())
+                    .add("phone", phone.trim())
+                    .add("wilaya", wilayaCode)
+                    .add("city", city.trim())
+                    .add("addr", address.trim())
+                    .add("note", note.trim())
+                    .add("pay", paymentMethod.apiValue)
+                    .add("website", "")
+                    .build()
 
-            val request = Request.Builder()
-                .url(activeShipping.ajaxUrl)
-                .post(body)
-                .header("User-Agent", USER_AGENT)
-                .header("Referer", "$BASE_URL/cart/")
-                .build()
+                val targetUrl = normalizeDzUrl(targetShipping.ajaxUrl).ifBlank {
+                    FallbackCatalog.defaultShipping.ajaxUrl
+                }
 
-            val responseText = client.newCall(request).execute().use { resp ->
-                resp.body?.string().orEmpty()
+                val request = Request.Builder()
+                    .url(targetUrl)
+                    .post(body)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Origin", BASE_URL)
+                    .header("Referer", "$BASE_URL/cart/")
+                    .header("X-Requested-With", "XMLHttpRequest")
+                    .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                    .build()
+
+                return client.newCall(request).execute().use { resp ->
+                    resp.code to resp.body?.string().orEmpty()
+                }
+            }
+
+            fun isSecurityFailure(httpCode: Int, rawBody: String): Boolean {
+                val trimmed = rawBody.trim()
+                if (httpCode == 403 || trimmed == "-1" || trimmed == "0") return true
+                val jsonIdx = trimmed.indexOf('{')
+                if (jsonIdx < 0) return false
+                val obj = runCatching { JSONObject(trimmed.substring(jsonIdx)) }.getOrNull() ?: return false
+                if (obj.optBoolean("success", false)) return false
+                val msg = obj.optJSONObject("data")?.optString("m").orEmpty()
+                return msg.contains("أمان") ||
+                    msg.contains("امان") ||
+                    msg.contains("nonce", ignoreCase = true) ||
+                    msg.contains("security", ignoreCase = true)
+            }
+
+            var (httpCode, responseText) = executeOrderCall(activeShipping)
+
+            if (isSecurityFailure(httpCode, responseText)) {
+                val retriedShipping = runCatching { fetchCartDzConfig(cacheBust = true)?.shipping }.getOrNull()
+                if (retriedShipping != null && retriedShipping.nonce.isNotBlank()) {
+                    activeShipping = retriedShipping
+                    val retryResult = executeOrderCall(activeShipping)
+                    httpCode = retryResult.first
+                    responseText = retryResult.second
+                }
             }
 
             val jsonStart = responseText.indexOf('{')
             if (jsonStart < 0) {
-                return@withContext OrderSubmissionState.Error("استجابة غير متوقعة من الخادم. حاول مجدداً.")
+                val msg = if (isSecurityFailure(httpCode, responseText)) {
+                    "تعذر التحقق من جلسة الأمان في الخادم. يرجى المحاولة مرة أخرى."
+                } else {
+                    "استجابة غير متوقعة من الخادم. حاول مجدداً."
+                }
+                return@withContext OrderSubmissionState.Error(msg)
             }
 
             val json = JSONObject(responseText.substring(jsonStart))
@@ -166,16 +215,10 @@ class DzittonRepository(
         val permalink: String,
     )
 
-    private fun fetchCartDzConfig(): DzCartPayload? {
-        val html = getString("$BASE_URL/cart/")
-        val marker = "DZ = {"
-        val start = html.indexOf(marker)
-        if (start < 0) return null
-        val jsonStart = html.indexOf('{', start)
-        val endScript = html.indexOf(";</script>", jsonStart)
-        if (jsonStart < 0 || endScript < 0) return null
-
-        val jsonStr = html.substring(jsonStart, endScript)
+    private fun fetchCartDzConfig(cacheBust: Boolean = false): DzCartPayload? {
+        val url = if (cacheBust) "$BASE_URL/cart/?_=${System.currentTimeMillis()}" else "$BASE_URL/cart/"
+        val html = getString(url, noCache = true)
+        val jsonStr = extractDzJson(html) ?: return null
         val root = JSONObject(jsonStr)
 
         val productsMap = mutableMapOf<String, Pair<String, Int>>()
@@ -223,9 +266,9 @@ class DzittonRepository(
             ratesByZone = shipRates.ifEmpty { FallbackCatalog.defaultShipping.ratesByZone },
             freeThresholdDzd = freeThreshold,
             ccpDetails = decodeHtml(root.optString("ccp")).ifBlank { FallbackCatalog.defaultShipping.ccpDetails },
-            ajaxUrl = root.optString("ajax").ifBlank { FallbackCatalog.defaultShipping.ajaxUrl },
+            ajaxUrl = normalizeDzUrl(root.optString("ajax")).ifBlank { FallbackCatalog.defaultShipping.ajaxUrl },
             nonce = root.optString("nonce"),
-            communesUrl = root.optString("communes").ifBlank { FallbackCatalog.defaultShipping.communesUrl },
+            communesUrl = normalizeDzUrl(root.optString("communes")).ifBlank { FallbackCatalog.defaultShipping.communesUrl },
         )
 
         return DzCartPayload(productsMap, wilayasList, shipping)
@@ -246,8 +289,8 @@ class DzittonRepository(
             val title = decodeHtml(titleRegex.find(block)?.groupValues?.get(1).orEmpty())
             val priceDigits = priceRegex.find(block)?.groupValues?.get(1).orEmpty().filter { it.isDigit() }
             val price = priceDigits.toIntOrNull() ?: 0
-            val img = imgRegex.find(block)?.groupValues?.get(1).orEmpty()
-            val href = hrefRegex.find(block)?.groupValues?.get(1).orEmpty()
+            val img = normalizeDzUrl(imgRegex.find(block)?.groupValues?.get(1).orEmpty())
+            val href = normalizeDzUrl(hrefRegex.find(block)?.groupValues?.get(1).orEmpty())
             ShopCardRaw(id = id, title = title, priceDzd = price, imageUrl = img, permalink = href)
         }.toList()
     }
@@ -348,7 +391,9 @@ class DzittonRepository(
             val embedded = post.optJSONObject("_embedded")
             val mediaArr = embedded?.optJSONArray("wp:featuredmedia")
             if (mediaArr != null && mediaArr.length() > 0) {
-                imageUrl = mediaArr.optJSONObject(0)?.optString("source_url")?.takeIf { it.isNotBlank() }
+                imageUrl = mediaArr.optJSONObject(0)?.optString("source_url")
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let(::normalizeDzUrl)
             }
 
             val rawDate = post.optString("date").take(10)
@@ -360,7 +405,7 @@ class DzittonRepository(
                     paragraphs = blocks,
                     dateFormatted = formatArabicDate(rawDate),
                     imageUrl = imageUrl,
-                    permalink = post.optString("link"),
+                    permalink = normalizeDzUrl(post.optString("link")),
                     readMinutes = readMin,
                 )
             )
@@ -445,11 +490,13 @@ class DzittonRepository(
         return "$day $month ${parts[0]}"
     }
 
-    private fun getString(url: String): String {
-        val req = Request.Builder()
-            .url(url)
-            .build()
-        return client.newCall(req).execute().use { resp ->
+    private fun getString(url: String, noCache: Boolean = false): String {
+        val builder = Request.Builder()
+            .url(normalizeDzUrl(url))
+        if (noCache) {
+            builder.header("Cache-Control", "no-cache")
+        }
+        return client.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
             resp.body?.string().orEmpty()
         }
@@ -460,20 +507,207 @@ class DzittonRepository(
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
 
+        private val inMemoryCookieJar = InMemoryCookieJar()
+        private val dzAssignRegex = Regex("""\bDZ\s*=\s*\{""")
+
+        internal fun extractDzJson(html: String): String? {
+            val match = dzAssignRegex.find(html) ?: return null
+            val startBrace = html.indexOf('{', match.range.first)
+            if (startBrace < 0) return null
+
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (i in startBrace until html.length) {
+                val ch = html[i]
+                if (inString) {
+                    if (escaped) {
+                        escaped = false
+                    } else if (ch == '\\') {
+                        escaped = true
+                    } else if (ch == '"') {
+                        inString = false
+                    }
+                } else {
+                    when (ch) {
+                        '"' -> inString = true
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) {
+                                return html.substring(startBrace, i + 1)
+                            }
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        fun normalizeDzUrl(url: String): String {
+            val trimmed = url.trim()
+            return if (trimmed.startsWith("http://dzitton.xo.je", ignoreCase = true)) {
+                "https://" + trimmed.removePrefix("http://")
+            } else {
+                trimmed
+            }
+        }
+
         val sharedHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .writeTimeout(20, TimeUnit.SECONDS)
+                .cookieJar(inMemoryCookieJar)
+                .connectTimeout(25, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(25, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
                 .followRedirects(true)
+                .followSslRedirects(true)
                 .addInterceptor { chain ->
                     val req = chain.request().newBuilder()
                         .header("User-Agent", USER_AGENT)
+                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8")
                         .header("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
                         .build()
                     chain.proceed(req)
                 }
+                .addInterceptor(XoJeChallengeInterceptor(inMemoryCookieJar))
                 .build()
         }
+    }
+}
+
+internal class InMemoryCookieJar : CookieJar {
+    private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
+
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (cookies.isEmpty()) return
+        val host = url.host.lowercase()
+        val list = store.getOrPut(host) { mutableListOf() }
+        synchronized(list) {
+            cookies.forEach { incoming ->
+                list.removeAll { it.name == incoming.name && it.path == incoming.path }
+                if (incoming.expiresAt > System.currentTimeMillis()) {
+                    list.add(incoming)
+                }
+            }
+        }
+    }
+
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val host = url.host.lowercase()
+        val list = store[host] ?: return emptyList()
+        val now = System.currentTimeMillis()
+        return synchronized(list) {
+            list.removeAll { it.expiresAt <= now }
+            list.filter { it.matches(url) }
+        }
+    }
+
+    fun putChallengeCookie(url: HttpUrl, name: String, value: String) {
+        val cookie = Cookie.Builder()
+            .name(name)
+            .value(value)
+            .domain(url.host)
+            .path("/")
+            .expiresAt(System.currentTimeMillis() + 24L * 60 * 60 * 1000)
+            .build()
+        saveFromResponse(url, listOf(cookie))
+    }
+}
+
+internal data class XoJeChallengeSolution(
+    val cookieName: String,
+    val cookieValue: String,
+    val redirectUrl: String?,
+)
+
+internal object XoJeChallengeSolver {
+    private val toNumbersRegex = Regex("""toNumbers\(\s*["']([0-9a-fA-F]{32})["']\s*\)""")
+    private val cookieNameRegex = Regex("""document\.cookie\s*=\s*["']([A-Za-z0-9_]+)\s*=""")
+    private val locationHrefRegex = Regex("""location\.href\s*=\s*["']([^"']+)["']""")
+
+    fun solve(html: String): XoJeChallengeSolution? {
+        if (!html.contains("slowAES.decrypt") || !html.contains("toNumbers(")) return null
+        val hexArgs = toNumbersRegex.findAll(html).map { it.groupValues[1] }.toList()
+        if (hexArgs.size < 3) return null
+
+        val keyBytes = hexToBytes(hexArgs[0])
+        val ivBytes = hexToBytes(hexArgs[1])
+        val cipherBytes = hexToBytes(hexArgs[2])
+
+        val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(ivBytes))
+        val decrypted = cipher.doFinal(cipherBytes)
+
+        val cookieName = cookieNameRegex.find(html)?.groupValues?.get(1)?.ifBlank { "__test" } ?: "__test"
+        val redirectUrl = locationHrefRegex.find(html)?.groupValues?.get(1)
+
+        return XoJeChallengeSolution(
+            cookieName = cookieName,
+            cookieValue = bytesToHex(decrypted),
+            redirectUrl = redirectUrl,
+        )
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val len = hex.length
+        val out = ByteArray(len / 2)
+        var i = 0
+        while (i < len) {
+            out[i / 2] = ((Character.digit(hex[i], 16) shl 4) + Character.digit(hex[i + 1], 16)).toByte()
+            i += 2
+        }
+        return out
+    }
+
+    private fun bytesToHex(bytes: ByteArray): String = buildString(bytes.size * 2) {
+        for (b in bytes) {
+            val v = b.toInt() and 0xFF
+            append(Character.forDigit(v ushr 4, 16))
+            append(Character.forDigit(v and 0x0F, 16))
+        }
+    }
+}
+
+private class XoJeChallengeInterceptor(
+    private val cookieJar: InMemoryCookieJar,
+) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        var currentRequest = chain.request()
+        var response = chain.proceed(currentRequest)
+
+        repeat(2) {
+            val contentType = response.header("Content-Type").orEmpty()
+            val mightBeChallengeHtml = response.code in 200..299 &&
+                (contentType.isBlank() || contentType.contains("text/html", ignoreCase = true))
+            if (!mightBeChallengeHtml) return response
+
+            val snippet = runCatching { response.peekBody(32 * 1024L).string() }.getOrNull().orEmpty()
+            val solution = runCatching { XoJeChallengeSolver.solve(snippet) }.getOrNull() ?: return response
+
+            cookieJar.putChallengeCookie(currentRequest.url, solution.cookieName, solution.cookieValue)
+
+            val nextUrl = if (currentRequest.method.equals("GET", ignoreCase = true)) {
+                val candidate = solution.redirectUrl?.let(DzittonRepository::normalizeDzUrl)
+                if (!candidate.isNullOrBlank() && candidate.startsWith("http")) {
+                    candidate
+                } else {
+                    currentRequest.url.newBuilder()
+                        .setQueryParameter("i", "1")
+                        .build()
+                        .toString()
+                }
+            } else {
+                currentRequest.url.toString()
+            }
+
+            response.close()
+            currentRequest = currentRequest.newBuilder()
+                .url(nextUrl)
+                .build()
+            response = chain.proceed(currentRequest)
+        }
+
+        return response
     }
 }

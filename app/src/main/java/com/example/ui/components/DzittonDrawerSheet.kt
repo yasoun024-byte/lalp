@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
-import androidx.compose.material3.Badge
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,9 +49,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.LocalDzStrings
 import com.example.ui.theme.GoldAccent
@@ -207,15 +208,29 @@ fun DzittonDrawerSheet(
             },
             badge = if (cartCount > 0) {
                 {
-                    Badge(
-                        containerColor = GoldAccent,
-                        contentColor = OliveDeep,
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = GoldAccent,
+                        modifier = Modifier.defaultMinSize(minWidth = 24.dp, minHeight = 22.dp),
                     ) {
-                        Text(
-                            text = cartCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (cartCount > 99) "99+" else cartCount.toString(),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                color = OliveDeep,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             } else null,

@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,8 +47,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,7 +54,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,6 +63,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,9 +80,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.DzArticle
@@ -250,58 +253,125 @@ fun DzittonTopBar(
                     testTagName = "settings_button",
                 )
 
-                IconButton(
+                LiquidGlassCartButton(
+                    cartCount = cartCount,
+                    contentDescription = s.cdCart,
                     onClick = onCartClick,
-                    modifier = Modifier.testTag("top_cart_button"),
-                ) {
-                    BadgedBox(
-                        badge = {
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = cartCount > 0,
-                                enter = scaleIn(spring(dampingRatio = 0.5f)) + fadeIn(),
-                                exit = scaleOut() + fadeOut(),
-                            ) {
-                                Badge(
-                                    containerColor = GoldAccent,
-                                    contentColor = OliveDeep,
-                                ) {
-                                    AnimatedContent(
-                                        targetState = cartCount,
-                                        transitionSpec = {
-                                            (slideInVertically { it } + fadeIn()) togetherWith
-                                                (slideOutVertically { -it } + fadeOut())
-                                        },
-                                        label = "cart_badge_count",
-                                    ) { count ->
-                                        Text(
-                                            text = count.toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                    ) {
-                        LiquidGlassIconSurface(
-                            size = 38.dp,
-                            selected = cartCount > 0,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ShoppingBag,
-                                contentDescription = s.cdCart,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                }
+                )
+
+                Spacer(modifier = Modifier.width(6.dp))
             },
         )
         HorizontalDivider(
             thickness = 0.75.dp,
             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
         )
+    }
+}
+
+@Composable
+private fun LiquidGlassCartButton(
+    cartCount: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val hasItems = cartCount > 0
+    val displayCount = if (cartCount > 99) "99+" else cartCount.toString()
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .pressScale(interactionSource, pressedScale = 0.92f)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = false, radius = 28.dp),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 2.dp)
+            .testTag("top_cart_button"),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!hasItems) {
+            LiquidGlassIconSurface(
+                size = 38.dp,
+                selected = false,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ShoppingBag,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        } else {
+            LiquidGlassCapsule(
+                shape = RoundedCornerShape(999.dp),
+                accentColor = GoldAccent,
+                elevation = 3.dp,
+                modifier = Modifier
+                    .height(38.dp)
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = 0.72f,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .padding(start = 10.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ShoppingBag,
+                        contentDescription = contentDescription,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = GoldAccent,
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.70f)),
+                        shadowElevation = 1.dp,
+                        modifier = Modifier.defaultMinSize(minWidth = 22.dp, minHeight = 22.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AnimatedContent(
+                                targetState = displayCount,
+                                transitionSpec = {
+                                    (slideInVertically { it / 2 } + fadeIn()) togetherWith
+                                        (slideOutVertically { -it / 2 } + fadeOut())
+                                },
+                                label = "cart_pill_count",
+                            ) { countText ->
+                                Text(
+                                    text = countText,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 12.sp,
+                                        lineHeight = 14.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFeatureSettings = "tnum",
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    color = OliveDeep,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
